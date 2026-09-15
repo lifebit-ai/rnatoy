@@ -6,7 +6,7 @@
  *   RNA-Toy is free software: you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
  *   the Free Software Foundation, either version 3 of the License, or
- *   (at your option) any later version.
+ *   (at any option) any later version.
  *
  *   RNA-Toy is distributed in the hope that it will be useful,
  *   but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -18,29 +18,13 @@
  */
 
 /*
- * Proof of concept Nextflow based RNA-Seq pipeline (DSL2)
+ * Proof of concept Nextflow based RNA-Seq pipeline (DSL2, NF 26 strict syntax)
  *
  * Authors:
  * Paolo Di Tommaso <paolo.ditommaso@gmail.com>
  * Emilio Palumbo <emiliopalumbo@gmail.com>
  */
 
-nextflow.enable.dsl = 2
-
-log.info """\
-         R N A T O Y   P I P E L I N E
-         =============================
-         genome: ${params.genome}
-         annot : ${params.annot}
-         reads : ${params.reads}
-         allreads: ${params.allReads}
-         outdir: ${params.outdir}
-         """
-         .stripIndent()
-
-/*
- * Step 1. Builds the genome index required by the mapping process
- */
 process buildIndex {
     tag { genome.baseName }
 
@@ -56,9 +40,6 @@ process buildIndex {
     """
 }
 
-/*
- * Step 2. Maps each read-pair by using Tophat2 mapper tool
- */
 process mapping {
     tag { pair_id }
 
@@ -78,9 +59,6 @@ process mapping {
     """
 }
 
-/*
- * Step 3. Assembles the transcript by using the "cufflinks" tool
- */
 process makeTranscript {
     tag { pair_id }
     publishDir params.outdir, mode: 'copy'
@@ -100,22 +78,27 @@ process makeTranscript {
 }
 
 workflow {
+    main:
+    log.info """\
+         R N A T O Y   P I P E L I N E
+         =============================
+         genome: ${params.genome}
+         annot : ${params.annot}
+         reads : ${params.reads}
+         allreads: ${params.allReads}
+         outdir: ${params.outdir}
+         """.stripIndent()
+
     def genome_file = file(params.genome)
     def annotation_file = file(params.annot)
-    def read_pairs = Channel
+    def read_pairs = channel
         .fromFilePairs(params.allReads)
         .ifEmpty { error "Cannot find any reads matching: ${params.reads}" }
 
     buildIndex(genome_file)
     mapping(genome_file, annotation_file, buildIndex.out, read_pairs)
     makeTranscript(annotation_file, mapping.out)
-}
 
-workflow.onComplete {
+    onComplete:
     println(workflow.success ? 'Done!' : 'Oops .. something went wrong')
-    def anacondaDir = new File('/home/ubuntu/anaconda3')
-    anacondaDir.deleteDir()
-    def dlBinDir = new File('/home/ubuntu/.dl_binaries')
-    dlBinDir.deleteDir()
-    println 'Folder cleanup completed - Result upload starting now'
 }
