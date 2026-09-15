@@ -6,7 +6,7 @@
  *   RNA-Toy is free software: you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
  *   the Free Software Foundation, either version 3 of the License, or
- *   (at your option) any later version.
+ *   (at any option) any later version.
  *
  *   RNA-Toy is distributed in the hope that it will be useful,
  *   but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -16,107 +16,89 @@
  *   You should have received a copy of the GNU General Public License
  *   along with RNA-Toy.  If not, see <http://www.gnu.org/licenses/>.
  */
- 
-/* 
- * Proof of concept Nextflow based RNA-Seq pipeline
- * 
+
+/*
+ * Proof of concept Nextflow based RNA-Seq pipeline (DSL2, NF 26 strict syntax)
+ *
  * Authors:
  * Paolo Di Tommaso <paolo.ditommaso@gmail.com>
- * Emilio Palumbo <emiliopalumbo@gmail.com> 
- */ 
+ * Emilio Palumbo <emiliopalumbo@gmail.com>
+ */
 
+process buildIndex {
+    tag { genome.baseName }
 
+    input:
+    path genome
 
-log.info """\
-         R N A T O Y   P I P E L I N E    
+    output:
+    path 'genome.index*'
+
+    script:
+    """
+    bowtie2-build --threads ${task.cpus} ${genome} genome.index
+    """
+}
+
+process mapping {
+    tag { pair_id }
+
+    input:
+    path genome
+    path annot
+    path index
+    tuple val(pair_id), path(reads)
+
+    output:
+    tuple val(pair_id), path('accepted_hits.bam')
+
+    script:
+    """
+    tophat2 -p ${task.cpus} --GTF $annot genome.index $reads
+    mv tophat_out/accepted_hits.bam .
+    """
+}
+
+process makeTranscript {
+    tag { pair_id }
+    publishDir params.outdir, mode: 'copy'
+
+    input:
+    path annot
+    tuple val(pair_id), path(bam_file)
+
+    output:
+    tuple val(pair_id), path('transcript_*.gtf')
+
+    script:
+    """
+    cufflinks --no-update-check -q -p $task.cpus -G $annot $bam_file
+    mv transcripts.gtf transcript_${pair_id}.gtf
+    """
+}
+
+workflow {
+    main:
+    log.info """\
+         R N A T O Y   P I P E L I N E
          =============================
          genome: ${params.genome}
          annot : ${params.annot}
          reads : ${params.reads}
          allreads: ${params.allReads}
          outdir: ${params.outdir}
-         """
-         .stripIndent()
+         """.stripIndent()
 
-/*
- * the reference genome file
- */
-genome_file = file(params.genome)
-annotation_file = file(params.annot)
- 
-/*
- * Create the `read_pairs` channel that emits tuples containing three elements:
- * the pair ID, the first read-pair file and the second read-pair file 
- */
-Channel
-    .fromFilePairs( params.allReads )
-    .ifEmpty { error "Cannot find any reads matching: ${params.reads}" }
-    .set { read_pairs } 
- 
-/*
- * Step 1. Builds the genome index required by the mapping process
- */
-process buildIndex {
-    tag "$genome_file.baseName"
-    
-    input:
-    file genome from genome_file
-     
-    output:
-    file 'genome.index*' into genome_index
-       
-    """
-    bowtie2-build --threads ${task.cpus} ${genome} genome.index
-    """
-}
- 
-/*
- * Step 2. Maps each read-pair by using Tophat2 mapper tool
- */
-process mapping {
-    tag "$pair_id"
-     
-    input:
-    file genome from genome_file 
-    file annot from annotation_file
-    file index from genome_index
-    set pair_id, file(reads) from read_pairs
- 
-    output:
-    set pair_id, "accepted_hits.bam" into bam
- 
-    """
-    tophat2 -p ${task.cpus} --GTF $annot genome.index $reads
-    mv tophat_out/accepted_hits.bam .
-    """
-}
-  
-/*
- * Step 3. Assembles the transcript by using the "cufflinks" tool
- */
-process makeTranscript {
-    tag "$pair_id"
-    publishDir params.outdir, mode: 'copy'  
-       
-    input:
-    file annot from annotation_file
-    set pair_id, file(bam_file) from bam
-     
-    output:
-    set pair_id, file('transcript_*.gtf') into transcripts
- 
-    """
-    cufflinks --no-update-check -q -p $task.cpus -G $annot $bam_file
-    mv transcripts.gtf transcript_${pair_id}.gtf
-    """
-}
- 
-// Completion notification
-workflow.onComplete { 
-	println ( workflow.success ? "Done!" : "Oops .. something went wrong" )
-	def anacondaDir = new File('/home/ubuntu/anaconda3')
-	anacondaDir.deleteDir()
-	def dlBinDir = new File('/home/ubuntu/.dl_binaries')
-	dlBinDir.deleteDir()
-	println "Folder cleanup completed - Result upload starting now"
+    def genome_file = file(params.genome)
+    def annotation_file = file(params.annot)
+    def read_pairs = channel
+        .fromFilePairs(params.allReads)
+        .ifEmpty { error "Cannot find any reads matching: ${params.reads}" }
+
+    buildIndex(genome_file)
+    mapping(genome_file, annotation_file, buildIndex.out, read_pairs)
+    makeTranscript(annotation_file, mapping.out)
+
+    onComplete:
+    println(workflow.success ? 'Done!' : 'Oops .. something went wrong')
 }
