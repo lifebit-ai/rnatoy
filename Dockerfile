@@ -1,4 +1,4 @@
-FROM continuumio/miniconda3:v25.11.1
+FROM continuumio/miniconda3:v25.11.1@sha256:5df7c31c16e90e4ea370836770feed507a1cf51c6e8aad835c65fb26b9eca941
 LABEL name="quay.io/lifebitaiorg/rnatoy" \
       description="A docker container for rnatoy pipeline" \
       maintainer="David Pineyro <david.pineyro@lifebit.ai>"
